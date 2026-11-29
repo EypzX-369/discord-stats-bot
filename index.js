@@ -53,7 +53,7 @@ const CONFIG = {
 
     interval: Math.max(
         15000,
-        Number(process.env.UPDATE_INTERVAL) || 30000
+        Number(process.env.UPDATE_INTERVAL) || 3000
     ),
 
     emojis: {
