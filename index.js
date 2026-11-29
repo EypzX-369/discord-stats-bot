@@ -1,8 +1,9 @@
-
 require("dotenv").config();
 
-const http = require("node:http");
-
+const express = require("express");
+const session = require("express-session");
+const MemoryStore = require("memorystore")(session);
+const crypto = require("node:crypto");
 const {
     Client,
     GatewayIntentBits,
@@ -10,28 +11,63 @@ const {
     Events
 } = require("discord.js");
 
-
-
+const app = express();
 const PORT = Number(process.env.PORT) || 8000;
 
-const server = http.createServer((req, res) => {
-    if (req.url === "/health" || req.url === "/") {
-        res.writeHead(200, {
-            "Content-Type": "text/plain"
-        });
-
-        return res.end("Discord Stats Bot is running!");
+app.set("trust proxy", 1);
+app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
+app.use(session({
+    name: "eypzx.sid",
+    secret: process.env.SESSION_SECRET || "CHANGE_THIS_SESSION_SECRET",
+    resave: false,
+    saveUninitialized: false,
+    store: new MemoryStore({ checkPeriod: 86400000 }),
+    cookie: {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        maxAge: 1000 * 60 * 60 * 24
     }
+}));
 
-    res.writeHead(404);
-    res.end("Not Found");
-});
+const CONFIG = {
+    token: process.env.BOT_TOKEN,
+    guildId: process.env.GUILD_ID,
+    clientId: process.env.DISCORD_CLIENT_ID,
+    clientSecret: process.env.DISCORD_CLIENT_SECRET,
+    redirectUri: process.env.DISCORD_REDIRECT_URI,
+    serverChannel: process.env.SERVER_STATS_CHANNEL_ID,
+    voiceChannel: process.env.VOICE_STATS_CHANNEL_ID,
+    interval: Math.max(15000, Number(process.env.UPDATE_INTERVAL) || 30000),
+    emojis: {
+        online: process.env.ONLINE_EMOJI || "🟢",
+        members: process.env.MEMBERS_EMOJI || "👥",
+        vcUsers: process.env.VC_USERS_EMOJI || "🎙️",
+        activeVCs: process.env.ACTIVE_VCS_EMOJI || "🔊"
+    }
+};
 
-server.listen(PORT, "0.0.0.0", () => {
-    console.log(`[HTTP] Server running on port ${PORT}`);
-});
+const required = [
+    "BOT_TOKEN", "GUILD_ID", "SERVER_STATS_CHANNEL_ID",
+    "VOICE_STATS_CHANNEL_ID", "DISCORD_CLIENT_ID",
+    "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI", "SESSION_SECRET"
+];
 
+for (const key of required) {
+    if (!process.env[key]?.trim()) {
+        console.error(`[CONFIG ERROR] Missing environment variable: ${key}`);
+        process.exit(1);
+    }
+}
 
+if (!/^\d{17,20}$/.test(CONFIG.guildId) ||
+    !/^\d{17,20}$/.test(CONFIG.serverChannel) ||
+    !/^\d{17,20}$/.test(CONFIG.voiceChannel) ||
+    !/^\d{17,20}$/.test(CONFIG.clientId)) {
+    console.error("[CONFIG ERROR] One or more Discord IDs are invalid.");
+    process.exit(1);
+}
 
 const client = new Client({
     intents: [
@@ -42,207 +78,148 @@ const client = new Client({
     ]
 });
 
-
-
-const CONFIG = {
-    token: process.env.BOT_TOKEN,
-    guildId: process.env.GUILD_ID,
-
-    serverChannel: process.env.SERVER_STATS_CHANNEL_ID,
-    voiceChannel: process.env.VOICE_STATS_CHANNEL_ID,
-
-    interval: Math.max(
-        15000,
-        Number(process.env.UPDATE_INTERVAL) || 3000
-    ),
-
-    emojis: {
-        online: process.env.ONLINE_EMOJI || "🟢",
-        members: process.env.MEMBERS_EMOJI || "👥",
-        vcUsers: process.env.VC_USERS_EMOJI || "🎙️",
-        activeVCs: process.env.ACTIVE_VCS_EMOJI || "🔊"
-    }
-};
-
-const lastStatuses = new Map();
-
+let latestStats = null;
+let botReady = false;
+let lastStatuses = new Map();
 let updating = false;
+const eventHistory = [];
+const sseClients = new Set();
 
-
-
-function validateConfig() {
-    const required = [
-        "BOT_TOKEN",
-        "GUILD_ID",
-        "SERVER_STATS_CHANNEL_ID",
-        "VOICE_STATS_CHANNEL_ID"
-    ];
-
-    for (const key of required) {
-        if (!process.env[key]?.trim()) {
-            throw new Error(`Missing .env variable: ${key}`);
-        }
-    }
-
-    if (
-        !/^\d{17,20}$/.test(CONFIG.guildId) ||
-        !/^\d{17,20}$/.test(CONFIG.serverChannel) ||
-        !/^\d{17,20}$/.test(CONFIG.voiceChannel)
-    ) {
-        throw new Error("Invalid Discord ID in .env");
-    }
-
-    if (CONFIG.serverChannel === CONFIG.voiceChannel) {
-        throw new Error("Both statistics channels must be different.");
+function addHistory(stats) {
+    const point = {
+        time: new Date().toISOString(),
+        members: stats.members,
+        online: stats.online,
+        voiceUsers: stats.voiceUsers,
+        activeVCs: stats.activeVCs
+    };
+    eventHistory.push(point);
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    while (eventHistory.length && new Date(eventHistory[0].time).getTime() < cutoff) {
+        eventHistory.shift();
     }
 }
 
-
-
-async function validateChannels(guild) {
-    const channels = [
-        {
-            name: "SERVER STATISTICS",
-            id: CONFIG.serverChannel
-        },
-        {
-            name: "VOICE STATISTICS",
-            id: CONFIG.voiceChannel
-        }
-    ];
-
-    for (const item of channels) {
-        const channel = await guild.channels.fetch(item.id);
-
-        if (!channel) {
-            throw new Error(`${item.name}: Channel not found.`);
-        }
-
-        console.log(
-            `${item.name}: ${channel.name} | Type: ${channel.type}`
-        );
-
-        if (channel.type !== ChannelType.GuildVoice) {
-            throw new Error(
-                `${item.name} must be a normal voice channel.`
-            );
-        }
-    }
-
-    console.log("Both statistics channels validated!");
+function broadcastStats() {
+    if (!latestStats) return;
+    const payload = `event: stats\ndata: ${JSON.stringify({
+        stats: latestStats,
+        history: eventHistory
+    })}\n\n`;
+    for (const response of sseClients) response.write(payload);
 }
-
-
 
 async function setVoiceStatus(channelId, status) {
-    if (lastStatuses.get(channelId) === status) {
-        return;
-    }
+    if (lastStatuses.get(channelId) === status) return;
 
     const response = await fetch(
         `https://discord.com/api/v10/channels/${channelId}/voice-status`,
         {
             method: "PUT",
-
             headers: {
                 Authorization: `Bot ${CONFIG.token}`,
                 "Content-Type": "application/json"
             },
-
-            body: JSON.stringify({
-                status: status
-            })
+            body: JSON.stringify({ status })
         }
     );
 
     if (!response.ok) {
-        const error = await response.text();
-
-        throw new Error(
-            `Voice status failed (${response.status}): ${error}`
-        );
+        const errorText = await response.text();
+        throw new Error(`Voice status failed (${response.status}): ${errorText}`);
     }
 
     lastStatuses.set(channelId, status);
 }
 
-
-
 async function updateStatistics() {
-    if (updating) return;
-
+    if (updating || !botReady) return;
     updating = true;
 
     try {
         const guild = await client.guilds.fetch(CONFIG.guildId);
+        await guild.channels.fetch();
 
-       
-        const totalMembers = guild.memberCount;
+        const presences = guild.presences.cache;
+        const statusCounts = { online: 0, idle: 0, dnd: 0, offline: 0 };
+        for (const presence of presences.values()) {
+            const member = guild.members.cache.get(presence.userId);
+            if (!member || member.user.bot) continue;
+            const status = presence.status;
+            if (statusCounts[status] !== undefined) statusCounts[status]++;
+        }
 
-        
-        const onlineMembers = guild.presences.cache.filter(
-            presence => {
-                const member = guild.members.cache.get(
-                    presence.userId
-                );
+        const humanMembers = guild.members.cache.filter(member => !member.user.bot);
+        const botMembers = guild.members.cache.filter(member => member.user.bot);
 
-                return (
-                    member &&
-                    !member.user.bot &&
-                    presence.status === "online"
-                );
-            }
-        ).size;
-
-     
-        const voiceChannels = guild.channels.cache.filter(
-            channel =>
-                channel.type === ChannelType.GuildVoice ||
-                channel.type === ChannelType.GuildStageVoice
+        const voiceChannels = guild.channels.cache.filter(channel =>
+            channel.type === ChannelType.GuildVoice ||
+            channel.type === ChannelType.GuildStageVoice
         );
 
         let voiceUsers = 0;
         let activeVCs = 0;
+        let streaming = 0;
+        let cameras = 0;
+        const voiceBreakdown = [];
 
         for (const channel of voiceChannels.values()) {
-            const humanMembers = channel.members.filter(
-                member => !member.user.bot
-            );
-
-            voiceUsers += humanMembers.size;
-
-            if (humanMembers.size > 0) {
-                activeVCs++;
+            const humans = channel.members.filter(member => !member.user.bot);
+            voiceUsers += humans.size;
+            if (humans.size > 0) activeVCs++;
+            for (const member of humans.values()) {
+                if (member.voice.streaming) streaming++;
+                if (member.voice.selfVideo) cameras++;
+            }
+            if (humans.size > 0) {
+                voiceBreakdown.push({ name: channel.name, users: humans.size });
             }
         }
 
-       
+        voiceBreakdown.sort((a, b) => b.users - a.users);
+
+        const stats = {
+            guildName: guild.name,
+            guildIcon: guild.iconURL({ size: 128 }),
+            members: guild.memberCount,
+            humans: humanMembers.size,
+            bots: botMembers.size,
+            online: statusCounts.online,
+            idle: statusCounts.idle,
+            dnd: statusCounts.dnd,
+            offline: Math.max(0, guild.memberCount - botMembers.size -
+                statusCounts.online - statusCounts.idle - statusCounts.dnd),
+            voiceUsers,
+            activeVCs,
+            totalVoiceChannels: voiceChannels.size,
+            streaming,
+            cameras,
+            boosts: guild.premiumSubscriptionCount || 0,
+            boostTier: guild.premiumTier,
+            roles: guild.roles.cache.size,
+            textChannels: guild.channels.cache.filter(c => c.type === ChannelType.GuildText).size,
+            voiceBreakdown,
+            updatedAt: new Date().toISOString(),
+            botLatency: client.ws.ping
+        };
+
+        latestStats = stats;
+        addHistory(stats);
+
         const serverStatus =
-            `${CONFIG.emojis.online} ${onlineMembers.toLocaleString()} Online   ` +
-            `${CONFIG.emojis.members} ${totalMembers.toLocaleString()} Members`;
-
-       
+            `${CONFIG.emojis.online} ${stats.online.toLocaleString()} Online   ` +
+            `${CONFIG.emojis.members} ${stats.members.toLocaleString()} Members`;
         const voiceStatus =
-            `${CONFIG.emojis.vcUsers} ${voiceUsers} VC Users   ` +
-            `${CONFIG.emojis.activeVCs} ${activeVCs} Active VCs`;
+            `${CONFIG.emojis.vcUsers} ${stats.voiceUsers} VC Users   ` +
+            `${CONFIG.emojis.activeVCs} ${stats.activeVCs} Active VCs`;
 
-        
         await Promise.all([
-            setVoiceStatus(
-                CONFIG.serverChannel,
-                serverStatus
-            ),
-
-            setVoiceStatus(
-                CONFIG.voiceChannel,
-                voiceStatus
-            )
+            setVoiceStatus(CONFIG.serverChannel, serverStatus),
+            setVoiceStatus(CONFIG.voiceChannel, voiceStatus)
         ]);
 
-        console.log(
-            `[UPDATED] Online: ${onlineMembers} | Members: ${totalMembers} | VC Users: ${voiceUsers} | Active VCs: ${activeVCs}`
-        );
-
+        broadcastStats();
+        console.log(`[UPDATED] Online: ${stats.online} | Members: ${stats.members} | VC Users: ${stats.voiceUsers} | Active VCs: ${stats.activeVCs}`);
     } catch (error) {
         console.error("[STATS ERROR]", error);
     } finally {
@@ -250,52 +227,193 @@ async function updateStatistics() {
     }
 }
 
+function hasDashboardPermission(guild) {
+    const permissions = BigInt(guild.permissions || "0");
+    const ADMINISTRATOR = 0x8n;
+    const MANAGE_GUILD = 0x20n;
+    return (permissions & ADMINISTRATOR) === ADMINISTRATOR ||
+           (permissions & MANAGE_GUILD) === MANAGE_GUILD;
+}
 
+async function fetchDiscordUserGuilds(accessToken) {
+    const response = await fetch("https://discord.com/api/users/@me/guilds", {
+        headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    if (!response.ok) throw new Error(`Discord guild lookup failed: ${response.status}`);
+    return response.json();
+}
+
+function requireDashboardAccess(req, res, next) {
+    if (!req.session.user || !req.session.accessToken || !req.session.authorized) {
+        return res.status(401).json({ error: "Please sign in with an authorized Discord account." });
+    }
+    next();
+}
+
+app.get("/health", (_req, res) => {
+    res.status(200).send("EypzX Discord Stats Bot is running.");
+});
+
+app.get("/auth/discord", (req, res) => {
+    const state = crypto.randomBytes(24).toString("hex");
+    req.session.oauthState = state;
+
+    const params = new URLSearchParams({
+        client_id: CONFIG.clientId,
+        redirect_uri: CONFIG.redirectUri,
+        response_type: "code",
+        scope: "identify guilds",
+        state
+    });
+
+    res.redirect(`https://discord.com/oauth2/authorize?${params.toString()}`);
+});
+
+app.get("/auth/callback", async (req, res) => {
+    try {
+        const { code, state, error } = req.query;
+        if (error) return res.status(400).send("Discord authorization was cancelled.");
+        if (!code || !state || state !== req.session.oauthState) {
+            return res.status(400).send("Invalid OAuth state. Please try signing in again.");
+        }
+        delete req.session.oauthState;
+
+        const tokenResponse = await fetch("https://discord.com/api/oauth2/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+                client_id: CONFIG.clientId,
+                client_secret: CONFIG.clientSecret,
+                grant_type: "authorization_code",
+                code,
+                redirect_uri: CONFIG.redirectUri
+            })
+        });
+
+        const tokenData = await tokenResponse.json();
+        if (!tokenResponse.ok || !tokenData.access_token) {
+            console.error("[OAUTH TOKEN ERROR]", tokenData);
+            return res.status(401).send("Discord login failed. Check OAuth configuration.");
+        }
+
+        const userResponse = await fetch("https://discord.com/api/users/@me", {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` }
+        });
+        if (!userResponse.ok) throw new Error("Could not retrieve Discord user.");
+        const user = await userResponse.json();
+
+        const guilds = await fetchDiscordUserGuilds(tokenData.access_token);
+        const targetGuild = guilds.find(guild => guild.id === CONFIG.guildId);
+
+        if (!targetGuild || !hasDashboardPermission(targetGuild)) {
+            return res.status(403).send(
+                "Access denied. Your Discord account must belong to this server and have Manage Server or Administrator permission."
+            );
+        }
+
+        req.session.user = {
+            id: user.id,
+            username: user.username,
+            globalName: user.global_name || user.username,
+            avatar: user.avatar
+        };
+        req.session.accessToken = tokenData.access_token;
+        req.session.authorized = true;
+
+        req.session.save(() => res.redirect("/"));
+    } catch (error) {
+        console.error("[OAUTH ERROR]", error);
+        res.status(500).send("Discord authentication failed. Please try again.");
+    }
+});
+
+app.post("/auth/logout", (req, res) => {
+    req.session.destroy(() => {
+        res.clearCookie("eypzx.sid");
+        res.redirect("/");
+    });
+});
+
+app.get("/api/me", (req, res) => {
+    if (!req.session.user || !req.session.authorized) {
+        return res.json({ authenticated: false });
+    }
+    res.json({ authenticated: true, user: req.session.user });
+});
+
+app.get("/api/stats", requireDashboardAccess, (_req, res) => {
+    if (!latestStats) return res.status(503).json({ error: "Statistics are still loading." });
+    res.json({ stats: latestStats, history: eventHistory });
+});
+
+app.get("/api/events", requireDashboardAccess, (req, res) => {
+    res.set({
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no"
+    });
+    res.flushHeaders?.();
+    sseClients.add(res);
+
+    if (latestStats) {
+        res.write(`event: stats\ndata: ${JSON.stringify({ stats: latestStats, history: eventHistory })}\n\n`);
+    }
+
+    const keepAlive = setInterval(() => res.write(": keep-alive\n\n"), 25000);
+    req.on("close", () => {
+        clearInterval(keepAlive);
+        sseClients.delete(res);
+    });
+});
+
+app.get("/", (_req, res) => {
+    res.sendFile(require("node:path").join(__dirname, "public", "index.html"));
+});
+app.use("/assets", express.static(require("node:path").join(__dirname, "public")));
+
+const httpServer = app.listen(PORT, "0.0.0.0", () => {
+    console.log(`[HTTP] Dashboard listening on port ${PORT}`);
+});
 
 client.once(Events.ClientReady, async readyClient => {
-    console.log(`Logged in as ${readyClient.user.tag}`);
+    console.log(`[DISCORD] Logged in as ${readyClient.user.tag}`);
 
     try {
         const guild = await client.guilds.fetch(CONFIG.guildId);
+        for (const [label, id] of [
+            ["SERVER STATISTICS", CONFIG.serverChannel],
+            ["VOICE STATISTICS", CONFIG.voiceChannel]
+        ]) {
+            const channel = await guild.channels.fetch(id);
+            if (!channel || channel.type !== ChannelType.GuildVoice) {
+                throw new Error(`${label} must be an accessible normal voice channel.`);
+            }
+        }
 
-       
-        await validateChannels(guild);
+        console.log("[DISCORD] Loading members and presences...");
+        await guild.members.fetch({ withPresences: true });
+        await guild.channels.fetch();
 
-      
-        console.log("Loading members and presences...");
-
-        await guild.members.fetch({
-            withPresences: true
-        });
-
-        console.log("Member and presence cache loaded.");
-
+        botReady = true;
         await updateStatistics();
-
-    
-        setInterval(
-            updateStatistics,
-            CONFIG.interval
-        );
-
-        console.log(
-            `Statistics bot running. Update interval: ${CONFIG.interval / 1000}s`
-        );
-
+        setInterval(updateStatistics, CONFIG.interval);
+        console.log(`[DISCORD] Stats updates every ${CONFIG.interval / 1000}s`);
     } catch (error) {
         console.error("[STARTUP ERROR]", error);
     }
 });
 
+client.login(CONFIG.token).catch(error => {
+    console.error("[DISCORD LOGIN ERROR]", error);
+});
 
-try {
-    validateConfig();
-
-    client.login(CONFIG.token).catch(error => {
-        console.error("[LOGIN ERROR]", error);
-    });
-
-} catch (error) {
-    console.error("[CONFIG ERROR]", error.message);
-    process.exit(1);
+function shutdown() {
+    console.log("Shutting down...");
+    for (const response of sseClients) response.end();
+    client.destroy();
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 10000).unref();
 }
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
