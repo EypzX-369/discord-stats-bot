@@ -10,6 +10,10 @@ const {
     ChannelType,
     Events
 } = require("discord.js");
+const { canUseDashboard } = require("./lib/access");
+const { voiceSnapshot } = require("./lib/members");
+const { registerRoutes } = require("./lib/routes");
+const { setupCommands, registerCommands } = require("./lib/commands");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 8000;
@@ -19,7 +23,7 @@ app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
 app.use(session({
     name: "eypzx.sid",
-    secret: process.env.SESSION_SECRET || "CHANGE_THIS_SESSION_SECRET",
+    secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex"),
     resave: false,
     saveUninitialized: false,
     store: new MemoryStore({ checkPeriod: 86400000 }),
@@ -61,6 +65,11 @@ for (const key of required) {
     }
 }
 
+if (process.env.SESSION_SECRET.length < 32 || process.env.SESSION_SECRET.startsWith("REPLACE_")) {
+    console.error("[CONFIG ERROR] SESSION_SECRET must be a random value of at least 32 characters.");
+    process.exit(1);
+}
+
 if (!/^\d{17,20}$/.test(CONFIG.guildId) ||
     !/^\d{17,20}$/.test(CONFIG.serverChannel) ||
     !/^\d{17,20}$/.test(CONFIG.voiceChannel) ||
@@ -84,6 +93,8 @@ let lastStatuses = new Map();
 let updating = false;
 const eventHistory = [];
 const sseClients = new Set();
+const HISTORY_STEP = 5 * 60 * 1000;
+let voiceTimer = null;
 
 function addHistory(stats) {
     const point = {
@@ -93,6 +104,9 @@ function addHistory(stats) {
         voiceUsers: stats.voiceUsers,
         activeVCs: stats.activeVCs
     };
+    // One point per 5 minutes: at most 288 points for 24 hours.
+    const last = eventHistory[eventHistory.length - 1];
+    if (last && Date.now() - new Date(last.time).getTime() < HISTORY_STEP) return;
     eventHistory.push(point);
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
     while (eventHistory.length && new Date(eventHistory[0].time).getTime() < cutoff) {
@@ -100,13 +114,42 @@ function addHistory(stats) {
     }
 }
 
+const getGuild = () => client.guilds.cache.get(CONFIG.guildId);
+
+function sendEvent(response, name, data) {
+    response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+/** Returns the viewer if their stream may stay open, otherwise closes it. */
+function liveViewer(stream) {
+    const member = getGuild()?.members.cache.get(stream.userId);
+    if (Date.now() < stream.expiresAt && canUseDashboard(member)) return member;
+    sseClients.delete(stream);
+    stream.response.end();
+    return null;
+}
+
 function broadcastStats() {
     if (!latestStats) return;
-    const payload = `event: stats\ndata: ${JSON.stringify({
-        stats: latestStats,
-        history: eventHistory
-    })}\n\n`;
-    for (const response of sseClients) response.write(payload);
+    for (const stream of sseClients) {
+        if (liveViewer(stream)) {
+            sendEvent(stream.response, "stats", { stats: latestStats, history: eventHistory });
+        }
+    }
+}
+
+function sendVoice(stream) {
+    const viewer = liveViewer(stream);
+    if (viewer) sendEvent(stream.response, "voice", voiceSnapshot(viewer.guild, viewer));
+}
+
+/** Groups bursts of voice events into at most one push per second. */
+function queueVoiceBroadcast() {
+    if (voiceTimer || !sseClients.size) return;
+    voiceTimer = setTimeout(() => {
+        voiceTimer = null;
+        for (const stream of sseClients) sendVoice(stream);
+    }, 1000);
 }
 
 async function setVoiceStatus(channelId, status) {
@@ -138,7 +181,6 @@ async function updateStatistics() {
 
     try {
         const guild = await client.guilds.fetch(CONFIG.guildId);
-        await guild.channels.fetch();
 
         const presences = guild.presences.cache;
         const statusCounts = { online: 0, idle: 0, dnd: 0, offline: 0 };
@@ -213,12 +255,13 @@ async function updateStatistics() {
             `${CONFIG.emojis.vcUsers} ${stats.voiceUsers} VC Users   ` +
             `${CONFIG.emojis.activeVCs} ${stats.activeVCs} Active VCs`;
 
+        broadcastStats();
+
         await Promise.all([
             setVoiceStatus(CONFIG.serverChannel, serverStatus),
             setVoiceStatus(CONFIG.voiceChannel, voiceStatus)
         ]);
 
-        broadcastStats();
         console.log(`[UPDATED] Online: ${stats.online} | Members: ${stats.members} | VC Users: ${stats.voiceUsers} | Active VCs: ${stats.activeVCs}`);
     } catch (error) {
         console.error("[STATS ERROR]", error);
@@ -227,27 +270,24 @@ async function updateStatistics() {
     }
 }
 
-function hasDashboardPermission(guild) {
-    const permissions = BigInt(guild.permissions || "0");
-    const ADMINISTRATOR = 0x8n;
-    const MANAGE_GUILD = 0x20n;
-    return (permissions & ADMINISTRATOR) === ADMINISTRATOR ||
-           (permissions & MANAGE_GUILD) === MANAGE_GUILD;
-}
-
-async function fetchDiscordUserGuilds(accessToken) {
-    const response = await fetch("https://discord.com/api/users/@me/guilds", {
-        headers: { Authorization: `Bearer ${accessToken}` }
-    });
-    if (!response.ok) throw new Error(`Discord guild lookup failed: ${response.status}`);
-    return response.json();
-}
-
-function requireDashboardAccess(req, res, next) {
-    if (!req.session.user || !req.session.accessToken || !req.session.authorized) {
+/** Checks the signed-in user's CURRENT server permissions on every request. */
+async function requireDashboardAccess(req, res, next) {
+    if (!req.session.user) {
         return res.status(401).json({ error: "Please sign in with an authorized Discord account." });
     }
-    next();
+    if (!botReady) return res.status(503).json({ error: "The bot is still starting." });
+    try {
+        const guild = getGuild();
+        const member = await guild.members.fetch(req.session.user.id).catch(() => null);
+        if (!canUseDashboard(member)) {
+            return res.status(401).json({ error: "You no longer have access to this dashboard." });
+        }
+        req.guild = guild;
+        req.member = member;
+        next();
+    } catch (error) {
+        next(error);
+    }
 }
 
 app.get("/health", (_req, res) => {
@@ -262,7 +302,7 @@ app.get("/auth/discord", (req, res) => {
         client_id: CONFIG.clientId,
         redirect_uri: CONFIG.redirectUri,
         response_type: "code",
-        scope: "identify guilds",
+        scope: "identify",
         state
     });
 
@@ -277,6 +317,7 @@ app.get("/auth/callback", async (req, res) => {
             return res.status(400).send("Invalid OAuth state. Please try signing in again.");
         }
         delete req.session.oauthState;
+        if (!botReady) return res.status(503).send("The bot is still starting. Try again in a moment.");
 
         const tokenResponse = await fetch("https://discord.com/api/oauth2/token", {
             method: "POST",
@@ -302,25 +343,27 @@ app.get("/auth/callback", async (req, res) => {
         if (!userResponse.ok) throw new Error("Could not retrieve Discord user.");
         const user = await userResponse.json();
 
-        const guilds = await fetchDiscordUserGuilds(tokenData.access_token);
-        const targetGuild = guilds.find(guild => guild.id === CONFIG.guildId);
+        const member = await getGuild().members.fetch(user.id).catch(() => null);
 
-        if (!targetGuild || !hasDashboardPermission(targetGuild)) {
+        if (!canUseDashboard(member)) {
             return res.status(403).send(
                 "Access denied. Your Discord account must belong to this server and have Manage Server or Administrator permission."
             );
         }
 
-        req.session.user = {
-            id: user.id,
-            username: user.username,
-            globalName: user.global_name || user.username,
-            avatar: user.avatar
-        };
-        req.session.accessToken = tokenData.access_token;
-        req.session.authorized = true;
-
-        req.session.save(() => res.redirect("/"));
+        // New session ID after login prevents session fixation.
+        req.session.regenerate(regenerateError => {
+            if (regenerateError) return res.status(500).send("Could not start a session.");
+            req.session.user = {
+                id: user.id,
+                username: user.username,
+                globalName: user.global_name || user.username,
+                avatar: user.avatar,
+                mfa: Boolean(user.mfa_enabled)
+            };
+            req.session.csrfToken = crypto.randomBytes(32).toString("hex");
+            req.session.save(() => res.redirect("/"));
+        });
     } catch (error) {
         console.error("[OAUTH ERROR]", error);
         res.status(500).send("Discord authentication failed. Please try again.");
@@ -328,17 +371,23 @@ app.get("/auth/callback", async (req, res) => {
 });
 
 app.post("/auth/logout", (req, res) => {
+    for (const stream of sseClients) {
+        if (stream.sessionId === req.sessionID) {
+            sseClients.delete(stream);
+            stream.response.end();
+        }
+    }
     req.session.destroy(() => {
         res.clearCookie("eypzx.sid");
         res.redirect("/");
     });
 });
 
-app.get("/api/me", (req, res) => {
-    if (!req.session.user || !req.session.authorized) {
-        return res.json({ authenticated: false });
-    }
-    res.json({ authenticated: true, user: req.session.user });
+app.get("/api/me", (req, res, next) => {
+    if (!req.session.user) return res.json({ authenticated: false });
+    requireDashboardAccess(req, res, next);
+}, (req, res) => {
+    res.json({ authenticated: true, user: req.session.user, csrfToken: req.session.csrfToken });
 });
 
 app.get("/api/stats", requireDashboardAccess, (_req, res) => {
@@ -354,17 +403,31 @@ app.get("/api/events", requireDashboardAccess, (req, res) => {
         "X-Accel-Buffering": "no"
     });
     res.flushHeaders?.();
-    sseClients.add(res);
 
-    if (latestStats) {
-        res.write(`event: stats\ndata: ${JSON.stringify({ stats: latestStats, history: eventHistory })}\n\n`);
-    }
+    const stream = {
+        response: res,
+        userId: req.member.id,
+        sessionId: req.sessionID,
+        expiresAt: new Date(req.session.cookie.expires).getTime()
+    };
+    sseClients.add(stream);
 
-    const keepAlive = setInterval(() => res.write(": keep-alive\n\n"), 25000);
+    if (latestStats) sendEvent(res, "stats", { stats: latestStats, history: eventHistory });
+    sendVoice(stream);
+
+    const keepAlive = setInterval(() => {
+        if (liveViewer(stream)) res.write(": keep-alive\n\n");
+        else clearInterval(keepAlive);
+    }, 25000);
     req.on("close", () => {
         clearInterval(keepAlive);
-        sseClients.delete(res);
+        sseClients.delete(stream);
     });
+});
+
+registerRoutes(app, {
+    requireAccess: requireDashboardAccess,
+    allowedOrigin: new URL(CONFIG.redirectUri).origin
 });
 
 app.get("/", (_req, res) => {
@@ -374,6 +437,12 @@ app.use("/assets", express.static(require("node:path").join(__dirname, "public")
 
 const httpServer = app.listen(PORT, "0.0.0.0", () => {
     console.log(`[HTTP] Dashboard listening on port ${PORT}`);
+});
+
+setupCommands(client, { guildId: CONFIG.guildId, getStats: () => latestStats });
+
+client.on(Events.VoiceStateUpdate, (_before, after) => {
+    if (after.guild.id === CONFIG.guildId) queueVoiceBroadcast();
 });
 
 client.once(Events.ClientReady, async readyClient => {
@@ -396,6 +465,11 @@ client.once(Events.ClientReady, async readyClient => {
         await guild.channels.fetch();
 
         botReady = true;
+
+        // Registered separately so a failure here does not stop the statistics.
+        registerCommands(guild)
+            .then(() => console.log("[DISCORD] Slash commands registered."))
+            .catch(error => console.error("[COMMAND REGISTRATION ERROR]", error.message));
         await updateStatistics();
         setInterval(updateStatistics, CONFIG.interval);
         console.log(`[DISCORD] Stats updates every ${CONFIG.interval / 1000}s`);
@@ -410,7 +484,7 @@ client.login(CONFIG.token).catch(error => {
 
 function shutdown() {
     console.log("Shutting down...");
-    for (const response of sseClients) response.end();
+    for (const stream of sseClients) stream.response.end();
     client.destroy();
     httpServer.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 10000).unref();

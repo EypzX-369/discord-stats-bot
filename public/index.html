@@ -8,13 +8,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
     :root{color-scheme:dark;--bg:#090914;--panel:#111120;--panel2:#151529;--line:#25253d;--text:#f4f2ff;--muted:#9291ad;--purple:#9874ff;--cyan:#67d9ed;--green:#55d6a2}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% -10%,#29204b 0,transparent 36%),var(--bg);color:var(--text);font-family:"DM Sans",sans-serif;min-height:100vh}
     button{font:inherit}.shell{max-width:1440px;margin:auto;padding:28px 34px 44px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:34px}.brand{display:flex;align-items:center;gap:13px}.logo{width:43px;height:43px;border-radius:14px;background:linear-gradient(135deg,#a78bfa,#6541d9);display:grid;place-items:center;font:700 19px "Space Grotesk";box-shadow:0 8px 30px #7650e44a}.brand h1{font:700 19px "Space Grotesk";margin:0}.brand p{margin:3px 0 0;color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}.top-right{display:flex;align-items:center;gap:12px}.live{display:flex;align-items:center;gap:8px;color:#a8f0d0;font-size:12px;background:#143127;border:1px solid #24533f;padding:8px 11px;border-radius:30px}.dot{width:7px;height:7px;background:var(--green);border-radius:50%;box-shadow:0 0 12px var(--green)}.user{display:flex;align-items:center;gap:9px;background:var(--panel);border:1px solid var(--line);padding:6px 11px 6px 6px;border-radius:30px;font-size:13px}.user img{width:28px;height:28px;border-radius:50%;background:#30264e}.logout{background:none;color:#c3bed8;border:0;cursor:pointer;font-size:12px;margin-left:5px}.heading{display:flex;justify-content:space-between;align-items:end;margin-bottom:23px}.eyebrow{color:var(--purple);font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}.heading h2{font:700 clamp(25px,4vw,34px) "Space Grotesk";margin:7px 0 5px}.sub{color:var(--muted);font-size:13px;margin:0}.updated{color:var(--muted);font-size:12px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}.card{background:linear-gradient(145deg,#151527,#10101e);border:1px solid var(--line);border-radius:17px;padding:19px;box-shadow:0 12px 35px #0000001a}.metric-top{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px}.ico{width:34px;height:34px;display:grid;place-items:center;border-radius:11px;background:#282044;color:#b8a4ff;font-size:17px}.value{font:700 30px "Space Grotesk";margin:17px 0 4px;letter-spacing:-.04em}.hint{color:var(--muted);font-size:11px}.section-title{font:600 16px "Space Grotesk";margin:0 0 15px}.lower{display:grid;grid-template-columns:1.55fr 1fr;gap:15px;margin-top:15px}.chart-wrap{height:260px;position:relative}.split{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:18px}.mini{background:#0d0d19;border:1px solid #222239;border-radius:12px;padding:12px}.mini span{display:block;color:var(--muted);font-size:11px}.mini b{display:block;font:600 19px "Space Grotesk";margin-top:7px}.voice-list{display:flex;flex-direction:column;gap:13px}.voice-row{display:flex;justify-content:space-between;gap:12px;font-size:13px}.voice-row span:first-child{color:#d6d2e7}.bar{height:6px;background:#25243a;border-radius:10px;margin-top:7px;overflow:hidden}.bar i{display:block;height:100%;border-radius:10px;background:linear-gradient(90deg,#7655df,#6ed9ed)}.barline{flex:1}.voice-count{color:#b8a4ff;font-weight:700}.empty{color:var(--muted);font-size:13px;padding:12px 0}.footer{color:#696883;text-align:center;font-size:11px;margin-top:28px}.login{min-height:100vh;display:grid;place-items:center;padding:22px}.login-card{max-width:430px;width:100%;text-align:center;background:#111120;border:1px solid var(--line);border-radius:24px;padding:38px 32px;box-shadow:0 25px 90px #0008}.login-card .logo{margin:0 auto 20px;width:58px;height:58px;font-size:24px}.login-card h1{font:700 26px "Space Grotesk";margin:0 0 10px}.login-card p{color:var(--muted);font-size:14px;line-height:1.65;margin:0 0 25px}.login-btn{display:block;text-decoration:none;background:#7252dc;color:white;font-weight:700;padding:13px;border-radius:12px;box-shadow:0 8px 25px #7252dc55}.login-btn:hover{background:#8668ec}.denied{color:#ff9d9d;font-size:12px;margin-top:15px;display:none}
     @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.lower{grid-template-columns:1fr}}@media(max-width:560px){.shell{padding:20px 15px}.top{align-items:flex-start}.top-right{gap:6px}.live{display:none}.heading{align-items:flex-start;flex-direction:column;gap:12px}.grid{gap:10px}.card{padding:15px}.value{font-size:25px}.split{grid-template-columns:repeat(2,1fr)}.user{font-size:0}.logout{font-size:11px}}
   </style>
+  <link rel="stylesheet" href="/assets/panels.css">
 </head>
 <body>
   <div id="login" class="login" style="display:none">
@@ -37,6 +38,13 @@
       </div>
     </header>
 
+    <nav class="tabs">
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="voice">Live voice</button>
+      <button data-tab="members">Members</button>
+    </nav>
+
+    <div id="tab-overview">
     <section class="heading">
       <div><div class="eyebrow">Overview / Live monitoring</div><h2 id="guildName">Server overview</h2><p class="sub">Real-time community and voice activity at a glance.</p></div>
       <div class="updated">Last updated <span id="updated">—</span></div>
@@ -61,9 +69,42 @@
         <div class="mini"><span>Voice channels</span><b id="totalVCs">—</b></div><div class="mini"><span>Text channels</span><b id="textChannels">—</b></div><div class="mini"><span>Roles</span><b id="roles">—</b></div><div class="mini"><span>Human members</span><b id="humans">—</b></div>
       </div></article>
     </section>
+    </div>
+
+    <section id="tab-voice" hidden>
+      <div id="voiceLive" class="voice-grid"><div class="empty">Waiting for live data…</div></div>
+    </section>
+
+    <section id="tab-members" hidden>
+      <input id="search" class="field" type="search" placeholder="Search by name, username or ID" autocomplete="off">
+      <p id="resultCount" class="sub"></p>
+      <div class="members-layout">
+        <div id="results" class="card list"></div>
+        <div id="profile" class="card"><div class="empty">Select a member to see details.</div></div>
+      </div>
+    </section>
+
+    <dialog id="modDialog">
+      <form method="dialog" id="modForm">
+        <h3 id="modTitle" class="section-title"></h3>
+        <label id="durationRow">Length
+          <select id="duration" class="field">
+            <option value="1">1 minute</option><option value="5">5 minutes</option><option value="10" selected>10 minutes</option>
+            <option value="60">1 hour</option><option value="1440">1 day</option><option value="10080">1 week</option>
+          </select>
+        </label>
+        <label>Reason (saved in Discord's audit log)
+          <textarea id="reason" class="field" minlength="3" maxlength="300" required></textarea>
+        </label>
+        <p id="modError" class="mod-error"></p>
+        <div class="actions"><button type="button" id="modCancel" class="btn">Cancel</button><button id="modConfirm" class="btn danger">Confirm</button></div>
+      </form>
+    </dialog>
+
     <div class="footer">EypzX Analytics · Live data refreshes automatically · <span id="footerTime"></span></div>
   </main>
 
+<script src="/assets/panels.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 let chart;
@@ -125,6 +166,7 @@ function render(stats, history) {
     {label:"Online",data:(history||[]).map(x=>x.online),borderColor:"#55d6a2",backgroundColor:"#55d6a222"},
     {label:"Voice",data:(history||[]).map(x=>x.voiceUsers),borderColor:"#67d9ed",backgroundColor:"#67d9ed22"}
   ];
+  if (!window.Chart) return; // CDN unavailable: keep the rest of the dashboard working
   if (!chart) {
     chart = new Chart($("activityChart"), {
       type:"line", data:{labels,datasets},
@@ -138,8 +180,10 @@ async function init() {
   try {
     const response = await fetch("/api/me");
     const me = await response.json();
+    if (response.status === 503) return showLogin("The bot is still starting. Refresh in a moment.");
     if (!me.authenticated) return showLogin();
     showDashboard(me.user);
+    Panels.setToken(me.csrfToken);
 
     const initial = await fetch("/api/stats");
     if (initial.status === 401) return showLogin("Your session expired. Please sign in again.");
@@ -155,7 +199,17 @@ async function init() {
       $("connection").textContent = "Live updates";
     });
     events.onopen = () => $("connection").textContent = "Live updates";
-    events.onerror = () => $("connection").textContent = "Reconnecting";
+    events.addEventListener("voice", event => Panels.renderVoice(JSON.parse(event.data)));
+    events.onerror = async () => {
+      $("connection").textContent = "Reconnecting";
+      const check = await fetch("/api/me").catch(() => null);
+      if (!check) return;
+      const status = await check.json().catch(() => ({}));
+      if (check.status === 401 || status.authenticated === false) {
+        events.close();
+        showLogin("Your session ended. Please sign in again.");
+      }
+    };
   } catch (error) {
     showLogin("Could not connect to the dashboard. Please refresh.");
   }

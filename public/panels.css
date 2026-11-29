@@ -1,0 +1,31 @@
+[hidden]{display:none!important}
+.tabs{display:flex;gap:8px;margin:-12px 0 24px;overflow-x:auto}
+.tabs button,.btn{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:30px;padding:9px 16px;cursor:pointer;white-space:nowrap}
+.tabs button.active{background:#7252dc;border-color:#7252dc}
+.voice-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:15px;align-items:start}
+.list{display:flex;flex-direction:column;gap:4px;min-width:0}
+.person{display:flex;align-items:center;gap:11px;width:100%;background:none;border:0;border-radius:11px;padding:8px;color:var(--text);text-align:left;cursor:pointer}
+.person:hover{background:#1d1c34}
+.person img{width:34px;height:34px;border-radius:50%}
+.who{flex:1;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.who small{color:var(--muted)}
+.badges{display:flex;flex-wrap:wrap;gap:4px}
+.badges em{font:normal 10px "DM Sans",sans-serif;background:#282044;color:#c6b6ff;border-radius:6px;padding:2px 6px;margin-top:4px}
+.presence{width:9px;height:9px;border-radius:50%;background:#66647c;flex:none}
+.presence.online{background:var(--green)}.presence.idle{background:#e7bd55}.presence.dnd{background:#ef6a73}
+.field{display:block;width:100%;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:11px 13px;font:inherit}
+.members-layout{display:grid;grid-template-columns:1fr 1.3fr;gap:15px;align-items:start;margin-top:12px}
+.members-layout>*{min-width:0}
+#profile dl{display:grid;grid-template-columns:auto 1fr;gap:9px 18px;font-size:13px}
+#profile dt{color:var(--muted)}#profile dd{margin:0;overflow-wrap:anywhere}
+.roles{display:flex;flex-wrap:wrap;gap:6px}
+.roles span{font-size:12px;border:1px solid var(--line);border-radius:20px;padding:4px 10px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.btn.danger{background:#4a1d29;border-color:#80303f;color:#ffc4c4}
+.btn:disabled{opacity:.5;cursor:wait}
+dialog{background:#111120;color:var(--text);border:1px solid var(--line);border-radius:18px;padding:24px;width:min(420px,calc(100% - 32px))}
+dialog::backdrop{background:#000b}
+dialog label{display:block;font-size:13px;margin-bottom:12px}
+dialog .field{margin-top:6px}
+.mod-error{color:#ff9d9d;font-size:12px}
+@media(max-width:900px){.members-layout{grid-template-columns:1fr}}
