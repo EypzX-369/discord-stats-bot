@@ -102,21 +102,6 @@ Make sure the bot can access both statistics voice channels.
 npm start
 ```
 
-## Koyeb Deployment
-
-1. Push your project to GitHub.
-2. Create a new Koyeb Service.
-3. Connect your GitHub repository.
-4. Select the Buildpack builder.
-5. Set the run command:
-
-```bash
-npm start
-```
-
-6. Configure environment variables in Koyeb.
-7. Configure the exposed port as `8000` with HTTP protocol.
-8. Deploy.
 
 Health endpoint:
 
