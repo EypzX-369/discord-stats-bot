@@ -158,6 +158,70 @@ function queueVoiceBroadcast() {
     }, 1000);
 }
 
+// Configure the two statistics voice channels on startup.
+// Discord.js 14.19 does not expose SET_VOICE_CHANNEL_STATUS in every
+// PermissionFlagsBits build, so use Discord's documented permission bit (1 << 48).
+async function updateRoleOverwrite(channel, roleId, changes, reason) {
+    const existing = channel.permissionOverwrites.cache.get(roleId);
+    let allow = existing ? BigInt(existing.allow.bitfield) : 0n;
+    let deny = existing ? BigInt(existing.deny.bitfield) : 0n;
+
+    for (const [bit, value] of changes) {
+        const mask = 1n << BigInt(bit);
+        allow &= ~mask;
+        deny &= ~mask;
+        if (value === true) allow |= mask;
+        if (value === false) deny |= mask;
+    }
+
+    const response = await fetch(
+        `https://discord.com/api/v10/channels/${channel.id}/permissions/${roleId}`,
+        {
+            method: "PUT",
+            headers: {
+                Authorization: `Bot ${CONFIG.token}`,
+                "Content-Type": "application/json",
+                "X-Audit-Log-Reason": encodeURIComponent(reason)
+            },
+            body: JSON.stringify({ allow: allow.toString(), deny: deny.toString(), type: 0 })
+        }
+    );
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Permission update failed for #${channel.name} (${response.status}): ${errorText}`);
+    }
+}
+
+async function configureStatsChannelPermissions(guild, channel) {
+    const me = await guild.members.fetchMe();
+    if (!me.permissions.has("ManageRoles")) {
+        throw new Error("Bot needs Manage Roles (or Administrator) to configure statistics channel permissions.");
+    }
+
+    // Everyone can see the stats channels but cannot join them.
+    await updateRoleOverwrite(
+        channel,
+        guild.id,
+        [[10, true], [20, false]], // VIEW_CHANNEL allow, CONNECT deny
+        "Configure EypzX statistics channel visibility"
+    );
+
+    // Explicitly allow the bot's highest role to set Voice Channel Status.
+    // This permission controls who can SET the status, not who can view it.
+    const botRole = me.roles.highest;
+    if (botRole && botRole.id !== guild.id) {
+        await updateRoleOverwrite(
+            channel,
+            botRole.id,
+            [[48, true]], // SET_VOICE_CHANNEL_STATUS allow
+            "Allow EypzX Stats Bot to update Voice Channel Status"
+        );
+    }
+
+    console.log(`[PERMISSIONS] Configured #${channel.name}: @everyone can view/cannot connect; bot role can set voice status.`);
+}
+
 async function setVoiceStatus(channelId, status) {
     if (lastStatuses.get(channelId) === status) return;
 
@@ -464,6 +528,7 @@ client.once(Events.ClientReady, async readyClient => {
             if (!channel || channel.type !== ChannelType.GuildVoice) {
                 throw new Error(`${label} must be an accessible normal voice channel.`);
             }
+            await configureStatsChannelPermissions(guild, channel);
         }
 
         console.log("[DISCORD] Loading members and presences...");
