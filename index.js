@@ -44,6 +44,10 @@ const CONFIG = {
     serverChannel: process.env.SERVER_STATS_CHANNEL_ID,
     voiceChannel: process.env.VOICE_STATS_CHANNEL_ID,
     interval: Math.max(1000, Number(process.env.UPDATE_INTERVAL) || 1000),
+    // How often to re-send an unchanged status (keeps it alive; default 5 min).
+    refreshMs: Math.max(30000, Number(process.env.STATUS_REFRESH_MS) || 5 * 60 * 1000),
+    // Set STATS_ALLOW_CONNECT=true to stop denying CONNECT for @everyone.
+    allowConnect: String(process.env.STATS_ALLOW_CONNECT).toLowerCase() === "true",
     emojis: {
         online: process.env.ONLINE_EMOJI || "🟢",
         members: process.env.MEMBERS_EMOJI || "👥",
@@ -202,7 +206,9 @@ async function configureStatsChannelPermissions(guild, channel) {
     await updateRoleOverwrite(
         channel,
         guild.id,
-        [[10, true], [20, false]], // VIEW_CHANNEL allow, CONNECT deny
+        // VIEW_CHANNEL allow; CONNECT deny (or reset to inherit when
+        // STATS_ALLOW_CONNECT=true, since mobile may hide status on locked channels).
+        [[10, true], [20, CONFIG.allowConnect ? null : false]],
         "Configure EypzX statistics channel visibility"
     );
 
@@ -221,25 +227,56 @@ async function configureStatsChannelPermissions(guild, channel) {
     console.log(`[PERMISSIONS] Configured #${channel.name}: @everyone can view/cannot connect; bot role can set voice status.`);
 }
 
-async function setVoiceStatus(channelId, status) {
-    // Intentionally send the status on every update cycle, even when unchanged.
-    const response = await fetch(
-        `https://discord.com/api/v10/channels/${channelId}/voice-status`,
-        {
-            method: "PUT",
-            headers: {
-                Authorization: `Bot ${CONFIG.token}`,
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ status })
-        }
-    );
+// Only write to Discord when the text changed, or as a periodic refresh.
+// Rewriting identical text every second floods every connected client with
+// gateway events; mobile clients drop/reorder them and show stale or missing
+// statuses.
+const lastWrite = new Map(); // channelId -> { status, at }
+let rateLimitedUntil = 0;
 
-    if (!response.ok) {
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function setVoiceStatus(channelId, status) {
+    const last = lastWrite.get(channelId);
+    const now = Date.now();
+    if (now < rateLimitedUntil) return;
+    if (last && last.status === status && now - last.at < CONFIG.refreshMs) return;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetch(
+            `https://discord.com/api/v10/channels/${channelId}/voice-status`,
+            {
+                method: "PUT",
+                headers: {
+                    Authorization: `Bot ${CONFIG.token}`,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ status })
+            }
+        );
+
+        if (response.ok) {
+            lastWrite.set(channelId, { status, at: Date.now() });
+            return;
+        }
+
+        if (response.status === 429) {
+            const body = await response.json().catch(() => ({}));
+            const waitMs = Math.ceil(
+                (Number(body.retry_after) || Number(response.headers.get("retry-after")) || 1) * 1000
+            );
+            console.warn(`[RATE LIMIT] Voice status for ${channelId}: waiting ${waitMs}ms`);
+            if (attempt === 0 && waitMs <= 5000) {
+                await sleep(waitMs);
+                continue;
+            }
+            rateLimitedUntil = Date.now() + waitMs;
+            return;
+        }
+
         const errorText = await response.text();
         throw new Error(`Voice status failed (${response.status}): ${errorText}`);
     }
-
 }
 
 async function updateStatistics() {
@@ -324,10 +361,9 @@ async function updateStatistics() {
 
         broadcastStats();
 
-        await Promise.all([
-            setVoiceStatus(CONFIG.serverChannel, serverStatus),
-            setVoiceStatus(CONFIG.voiceChannel, voiceStatus)
-        ]);
+        // Sequential, not parallel, to stay well inside Discord's rate limits.
+        await setVoiceStatus(CONFIG.serverChannel, serverStatus);
+        await setVoiceStatus(CONFIG.voiceChannel, voiceStatus);
 
         console.log(`[UPDATED] Online: ${stats.online} | Members: ${stats.members} | VC Users: ${stats.voiceUsers} | Active VCs: ${stats.activeVCs}`);
     } catch (error) {
