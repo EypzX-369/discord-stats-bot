@@ -276,33 +276,44 @@ async function setVoiceStatus(channelId, status) {
 }
 
 // Discord is known to clear a voice channel status when a channel becomes
-// empty, and these channels are always empty. Ask Discord what it actually
-// holds; if the status is missing or different, drop the cache so the next
-// update cycle rewrites it immediately. The log lines also show whether the
-// SERVER lost the status (this) or only mobile clients failed to display it.
-let verifyFieldWarned = false;
-async function verifyStatuses() {
-    for (const [channelId, last] of lastWrite) {
-        try {
-            const response = await fetch(`https://discord.com/api/v10/channels/${channelId}`, {
-                headers: { Authorization: `Bot ${CONFIG.token}` }
-            });
-            if (!response.ok) continue;
-            const channel = await response.json();
-            if (!("status" in channel)) {
-                if (!verifyFieldWarned) {
-                    verifyFieldWarned = true;
-                    console.warn("[VERIFY] Discord did not return a 'status' field on the channel; cannot verify.");
-                }
-                return;
-            }
-            if (channel.status !== last.status) {
-                console.warn(`[VERIFY] ${channelId} status on Discord is ${JSON.stringify(channel.status)}, expected ${JSON.stringify(last.status)}. Rewriting.`);
-                lastWrite.delete(channelId);
-            }
-        } catch (error) {
-            console.error("[VERIFY ERROR]", error.message);
+// empty, and these channels are always empty. The REST channel object does not
+// include the status, so read it through the gateway instead:
+//  - VOICE_CHANNEL_STATUS_UPDATE events are logged for our two channels
+//  - opcode 43 "Request Channel Info" asks Discord what it holds (CHANNEL_INFO)
+// If the status is missing/different, drop the cache so the next update cycle
+// rewrites it. The logs show whether the SERVER lost the status or only mobile
+// clients failed to display it.
+const statsChannelIds = () => new Set([CONFIG.serverChannel, CONFIG.voiceChannel]);
+
+function checkServerStatus(source, channelId, status) {
+    if (!statsChannelIds().has(channelId)) return;
+    const last = lastWrite.get(channelId);
+    if (!last) return;
+    if (status !== last.status) {
+        console.warn(`[VERIFY] (${source}) ${channelId} status on Discord is ${JSON.stringify(status)}, expected ${JSON.stringify(last.status)}. Rewriting.`);
+        lastWrite.delete(channelId);
+    } else {
+        console.log(`[VERIFY] (${source}) ${channelId} status OK on Discord.`);
+    }
+}
+
+client.on(Events.Raw, packet => {
+    if (packet.t === "VOICE_CHANNEL_STATUS_UPDATE" && packet.d?.guild_id === CONFIG.guildId) {
+        checkServerStatus("event", packet.d.id, packet.d.status ?? null);
+    } else if (packet.t === "CHANNEL_INFO" && packet.d?.guild_id === CONFIG.guildId) {
+        for (const channel of packet.d.channels || []) {
+            checkServerStatus("channel-info", channel.id, channel.status ?? null);
         }
+    }
+});
+
+function requestChannelInfo() {
+    const guild = getGuild();
+    if (!guild) return;
+    try {
+        guild.shard.send({ op: 43, d: { guild_id: guild.id, fields: ["status"] } });
+    } catch (error) {
+        console.error("[VERIFY ERROR]", error.message);
     }
 }
 
@@ -603,7 +614,7 @@ client.once(Events.ClientReady, async readyClient => {
             .catch(error => console.error("[COMMAND REGISTRATION ERROR]", error.message));
         await updateStatistics();
         setInterval(updateStatistics, CONFIG.interval);
-        setInterval(verifyStatuses, 30000);
+        setInterval(requestChannelInfo, 30000);
         console.log(`[DISCORD] Stats updates every ${CONFIG.interval / 1000}s`);
     } catch (error) {
         console.error("[STARTUP ERROR]", error);
