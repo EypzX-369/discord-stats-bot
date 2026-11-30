@@ -10,7 +10,7 @@ const {
     ChannelType,
     Events
 } = require("discord.js");
-const { canUseDashboard } = require("./lib/access");
+const { allowedUserIds, canUseDashboard } = require("./lib/access");
 const { voiceSnapshot } = require("./lib/members");
 const { registerRoutes } = require("./lib/routes");
 const { setupCommands, registerCommands } = require("./lib/commands");
@@ -55,7 +55,8 @@ const CONFIG = {
 const required = [
     "BOT_TOKEN", "GUILD_ID", "SERVER_STATS_CHANNEL_ID",
     "VOICE_STATS_CHANNEL_ID", "DISCORD_CLIENT_ID",
-    "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI", "SESSION_SECRET"
+    "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI", "SESSION_SECRET",
+    "ALLOWED_USER_IDS"
 ];
 
 for (const key of required) {
@@ -67,6 +68,11 @@ for (const key of required) {
 
 if (process.env.SESSION_SECRET.length < 32 || process.env.SESSION_SECRET.startsWith("REPLACE_")) {
     console.error("[CONFIG ERROR] SESSION_SECRET must be a random value of at least 32 characters.");
+    process.exit(1);
+}
+
+if (!allowedUserIds().length || !allowedUserIds().every(id => /^\d{17,20}$/.test(id))) {
+    console.error("[CONFIG ERROR] ALLOWED_USER_IDS must be Discord user IDs separated by commas.");
     process.exit(1);
 }
 
@@ -347,7 +353,7 @@ app.get("/auth/callback", async (req, res) => {
 
         if (!canUseDashboard(member)) {
             return res.status(403).send(
-                "Access denied. Your Discord account must belong to this server and have Manage Server or Administrator permission."
+                "Access denied. Your Discord ID must be on the allowed list, and you need Manage Server or Administrator permission in this server."
             );
         }
 

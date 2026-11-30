@@ -1,12 +1,11 @@
 {
   "name": "eypzx-discord-stats-dashboard",
-  "version": "2.1.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Discord server analytics bot with Discord OAuth2 web dashboard",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
-    "test": "node --test"
+    "start": "node index.js"
   },
   "engines": {
     "node": ">=20"

@@ -69,6 +69,7 @@ Open `http://localhost:8000`.
 | `MEMBERS_EMOJI` | Emoji for member count |
 | `VC_USERS_EMOJI` | Emoji for voice user count |
 | `ACTIVE_VCS_EMOJI` | Emoji for active voice channels |
+| `ALLOWED_USER_IDS` | Discord user IDs allowed to use the website, separated by commas |
 | `UPDATE_INTERVAL` | Update interval in milliseconds (minimum 15000) |
 | `PORT` | HTTP port; Koyeb commonly supplies this |
 | `NODE_ENV` | Set to `production` on Koyeb |
@@ -99,7 +100,7 @@ Do not commit `.env`.
 
 ## Access control
 
-The dashboard is limited to server members with **Manage Server** or **Administrator**, checked on every request and live update.
+The dashboard is limited to users listed in `ALLOWED_USER_IDS` who are also server members with **Manage Server** or **Administrator**, checked on every request and live update. Restart the bot after changing the list.
 
 Moderation additionally requires the matching permission (Timeout, Kick or Ban Members), a higher role than the target, and a bot role above the target. The owner, yourself and the bot cannot be targeted. If the server requires 2FA for moderation, the dashboard does too. Actions are limited to 10 per minute per moderator, and each reason is written to Discord's audit log with the moderator's name.
 
