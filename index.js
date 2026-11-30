@@ -43,7 +43,7 @@ const CONFIG = {
     redirectUri: process.env.DISCORD_REDIRECT_URI,
     serverChannel: process.env.SERVER_STATS_CHANNEL_ID,
     voiceChannel: process.env.VOICE_STATS_CHANNEL_ID,
-    interval: Math.max(15000, Number(process.env.UPDATE_INTERVAL) || 30000),
+    interval: Math.max(1000, Number(process.env.UPDATE_INTERVAL) || 1000),
     emojis: {
         online: process.env.ONLINE_EMOJI || "🟢",
         members: process.env.MEMBERS_EMOJI || "👥",
@@ -95,7 +95,6 @@ const client = new Client({
 
 let latestStats = null;
 let botReady = false;
-let lastStatuses = new Map();
 let updating = false;
 const eventHistory = [];
 const sseClients = new Set();
@@ -223,8 +222,7 @@ async function configureStatsChannelPermissions(guild, channel) {
 }
 
 async function setVoiceStatus(channelId, status) {
-    if (lastStatuses.get(channelId) === status) return;
-
+    // Intentionally send the status on every update cycle, even when unchanged.
     const response = await fetch(
         `https://discord.com/api/v10/channels/${channelId}/voice-status`,
         {
@@ -242,7 +240,6 @@ async function setVoiceStatus(channelId, status) {
         throw new Error(`Voice status failed (${response.status}): ${errorText}`);
     }
 
-    lastStatuses.set(channelId, status);
 }
 
 async function updateStatistics() {
