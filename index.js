@@ -275,6 +275,37 @@ async function setVoiceStatus(channelId, status) {
     }
 }
 
+// Discord is known to clear a voice channel status when a channel becomes
+// empty, and these channels are always empty. Ask Discord what it actually
+// holds; if the status is missing or different, drop the cache so the next
+// update cycle rewrites it immediately. The log lines also show whether the
+// SERVER lost the status (this) or only mobile clients failed to display it.
+let verifyFieldWarned = false;
+async function verifyStatuses() {
+    for (const [channelId, last] of lastWrite) {
+        try {
+            const response = await fetch(`https://discord.com/api/v10/channels/${channelId}`, {
+                headers: { Authorization: `Bot ${CONFIG.token}` }
+            });
+            if (!response.ok) continue;
+            const channel = await response.json();
+            if (!("status" in channel)) {
+                if (!verifyFieldWarned) {
+                    verifyFieldWarned = true;
+                    console.warn("[VERIFY] Discord did not return a 'status' field on the channel; cannot verify.");
+                }
+                return;
+            }
+            if (channel.status !== last.status) {
+                console.warn(`[VERIFY] ${channelId} status on Discord is ${JSON.stringify(channel.status)}, expected ${JSON.stringify(last.status)}. Rewriting.`);
+                lastWrite.delete(channelId);
+            }
+        } catch (error) {
+            console.error("[VERIFY ERROR]", error.message);
+        }
+    }
+}
+
 async function updateStatistics() {
     if (updating || !botReady) return;
     updating = true;
@@ -572,6 +603,7 @@ client.once(Events.ClientReady, async readyClient => {
             .catch(error => console.error("[COMMAND REGISTRATION ERROR]", error.message));
         await updateStatistics();
         setInterval(updateStatistics, CONFIG.interval);
+        setInterval(verifyStatuses, 30000);
         console.log(`[DISCORD] Stats updates every ${CONFIG.interval / 1000}s`);
     } catch (error) {
         console.error("[STARTUP ERROR]", error);
