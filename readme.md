@@ -78,7 +78,7 @@ Edit `.env` and add your Discord configuration.
 | MEMBERS_EMOJI | Emoji for total members |
 | VC_USERS_EMOJI | Emoji for voice users |
 | ACTIVE_VCS_EMOJI | Emoji for active voice channels |
-| UPDATE_INTERVAL | Statistics update interval in milliseconds |
+| UPDATE_INTERVAL | Statistics update interval in milliseconds (default and minimum 10000) |
 | PORT | HTTP server port |
 
 ## Discord Bot Configuration

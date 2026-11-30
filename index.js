@@ -43,11 +43,9 @@ const CONFIG = {
     redirectUri: process.env.DISCORD_REDIRECT_URI,
     serverChannel: process.env.SERVER_STATS_CHANNEL_ID,
     voiceChannel: process.env.VOICE_STATS_CHANNEL_ID,
-    interval: Math.max(1000, Number(process.env.UPDATE_INTERVAL) || 1000),
+    interval: Math.max(10000, Number(process.env.UPDATE_INTERVAL) || 10000),
     // How often to re-send an unchanged status (keeps it alive; default 5 min).
     refreshMs: Math.max(30000, Number(process.env.STATUS_REFRESH_MS) || 5 * 60 * 1000),
-    // Set STATS_ALLOW_CONNECT=true to stop denying CONNECT for @everyone.
-    allowConnect: String(process.env.STATS_ALLOW_CONNECT).toLowerCase() === "true",
     emojis: {
         online: process.env.ONLINE_EMOJI || "🟢",
         members: process.env.MEMBERS_EMOJI || "👥",
@@ -206,9 +204,7 @@ async function configureStatsChannelPermissions(guild, channel) {
     await updateRoleOverwrite(
         channel,
         guild.id,
-        // VIEW_CHANNEL allow; CONNECT deny (or reset to inherit when
-        // STATS_ALLOW_CONNECT=true, since mobile may hide status on locked channels).
-        [[10, true], [20, CONFIG.allowConnect ? null : false]],
+        [[10, true], [20, false]], // VIEW_CHANNEL allow, CONNECT deny
         "Configure EypzX statistics channel visibility"
     );
 
