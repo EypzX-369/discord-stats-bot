@@ -44,8 +44,6 @@ const CONFIG = {
     serverChannel: process.env.SERVER_STATS_CHANNEL_ID,
     voiceChannel: process.env.VOICE_STATS_CHANNEL_ID,
     interval: Math.max(10000, Number(process.env.UPDATE_INTERVAL) || 10000),
-    // How often to re-send an unchanged status (keeps it alive; default 5 min).
-    refreshMs: Math.max(30000, Number(process.env.STATUS_REFRESH_MS) || 5 * 60 * 1000),
     emojis: {
         online: process.env.ONLINE_EMOJI || "🟢",
         members: process.env.MEMBERS_EMOJI || "👥",
@@ -223,11 +221,12 @@ async function configureStatsChannelPermissions(guild, channel) {
     console.log(`[PERMISSIONS] Configured #${channel.name}: @everyone can view/cannot connect; bot role can set voice status.`);
 }
 
-// Only write to Discord when the text changed, or as a periodic refresh.
+// Only write to Discord when the text changed (never on a timer).
 // Rewriting identical text every second floods every connected client with
 // gateway events; mobile clients drop/reorder them and show stale or missing
 // statuses.
-const lastWrite = new Map(); // channelId -> { status, at }
+const lastWrite = new Map(); // channelId -> { status, at } (last confirmed write)
+const expectedStatus = new Map(); // channelId -> status most recently sent (even if in flight)
 let rateLimitedUntil = 0;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -236,8 +235,9 @@ async function setVoiceStatus(channelId, status) {
     const last = lastWrite.get(channelId);
     const now = Date.now();
     if (now < rateLimitedUntil) return;
-    if (last && last.status === status && now - last.at < CONFIG.refreshMs) return;
+    if (last && last.status === status) return; // no change: do not edit
 
+    expectedStatus.set(channelId, status);
     for (let attempt = 0; attempt < 2; attempt++) {
         const response = await fetch(
             `https://discord.com/api/v10/channels/${channelId}/voice-status`,
@@ -287,12 +287,12 @@ const statsChannelIds = () => new Set([CONFIG.serverChannel, CONFIG.voiceChannel
 
 function checkServerStatus(source, channelId, status) {
     if (!statsChannelIds().has(channelId)) return;
-    const last = lastWrite.get(channelId);
-    if (!last) return;
-    if (status !== last.status) {
-        console.warn(`[VERIFY] (${source}) ${channelId} status on Discord is ${JSON.stringify(status)}, expected ${JSON.stringify(last.status)}. Rewriting.`);
+    const expected = expectedStatus.get(channelId);
+    if (expected === undefined) return;
+    if (status !== expected) {
+        console.warn(`[VERIFY] (${source}) ${channelId} status on Discord is ${JSON.stringify(status)}, expected ${JSON.stringify(expected)}. Will rewrite.`);
         lastWrite.delete(channelId);
-    } else {
+    } else if (source !== "event") {
         console.log(`[VERIFY] (${source}) ${channelId} status OK on Discord.`);
     }
 }
